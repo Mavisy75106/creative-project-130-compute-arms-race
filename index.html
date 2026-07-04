@@ -1,0 +1,551 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Compute Arms Race — GPU TFLOPS/$ vs AI Model Parameters (2010–2026)</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:#0a0a1a;color:#e0e0f0;font-family:'SF Mono',monospace;overflow:hidden;touch-action:none}
+#ui{position:absolute;top:12px;left:12px;right:12px;z-index:10;pointer-events:none}
+#ui>*{pointer-events:auto}
+h1{font-size:14px;font-weight:600;color:#8af;margin:0 0 6px;text-shadow:0 0 10px #46f8}
+#controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+button{background:#1a1a3a;border:1px solid #334;color:#8af;padding:4px 10px;border-radius:4px;font:11px monospace;cursor:pointer;transition:all .2s}
+button:hover{background:#2a2a5a;border-color:#68f}
+button.on{background:#1a2a5a;border-color:#8af;color:#fff}
+#slider-wrap{position:absolute;bottom:20px;left:40px;right:40px;z-index:10}
+#year-display{position:absolute;bottom:48px;left:50%;transform:translateX(-50%);font-size:28px;font-weight:700;color:#fff;text-shadow:0 0 20px #46f8;z-index:10}
+input[type=range]{width:100%;height:6px;-webkit-appearance:none;background:linear-gradient(90deg,#1a1a3a,#46f);border-radius:3px;outline:none;cursor:pointer}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;border-radius:50%;background:#48f;box-shadow:0 0 10px #48f}
+#info{position:absolute;bottom:80px;left:12px;max-width:320px;background:#0d0d2aee;border:1px solid #334;border-radius:8px;padding:10px 12px;font-size:11px;z-index:10;pointer-events:none;opacity:0;transition:opacity .3s}
+#info.show{opacity:1}
+#info h2{font-size:13px;color:#8af;margin:0 0 6px}
+#info .stat{color:#8f8;font-size:11px}
+#legend{position:absolute;top:80px;right:12px;z-index:10;font-size:10px;background:#0d0d2aee;border:1px solid #334;border-radius:6px;padding:8px 10px}
+#legend div{margin:3px 0;display:flex;align-items:center;gap:6px}
+#legend .dot{width:8px;height:8px;border-radius:50%;display:inline-block}
+.mode-label{font-size:10px;color:#667;position:absolute;top:50px;right:12px;z-index:10}
+</style>
+</head>
+<body>
+<div id="ui">
+<h1>⚡ COMPUTE ARMS RACE — GPU TFLOPS/$ vs AI Model Parameters</h1>
+<div id="controls">
+<button id="btn-chart" class="on" onclick="setMode('chart')">📊 Chart</button>
+<button id="btn-timeline" onclick="setMode('timeline')">🧬 Timeline</button>
+<button id="btn-compare" onclick="setMode('compare')">⚖️ Compare</button>
+<button id="btn-particles" onclick="setMode('particles')">✨ Particles</button>
+</div>
+</div>
+<div id="year-display">2010</div>
+<div id="slider-wrap"><input type="range" id="year" min="2010" max="2026" value="2010" step="1"></div>
+<div id="info"><h2 id="info-title"></h2><div id="info-body"></div></div>
+<div id="legend"></div>
+
+<canvas id="c"></canvas>
+<script>
+// === Seeded PRNG ===
+const SEED=42;let _s=SEED;
+function prng(){_s=(_s*1664525+1013904223)>>>0;return _s/4294967296}
+function seeded(seed){_s=seed}
+
+// === Data ===
+const GPUS=[
+{name:'Tesla Fermi',year:2010,tflops:1.33,mem:3,price:1000,arch:'Fermi',color:'#4f4'},
+{name:'Tesla Kepler',year:2012,tflops:3.33,mem:6,price:1000,arch:'Kepler',color:'#4f4'},
+{name:'Titan Black',year:2013,tflops:3.9,mem:6,price:999,arch:'Kepler',color:'#4f4'},
+{name:'GTX Titan X',year:2015,tflops:4.0,mem:12,price:999,arch:'Maxwell',color:'#af4'},
+{name:'GTX 1080 Ti',year:2017,tflops:8.85,mem:11,price:699,arch:'Pascal',color:'#fa4'},
+{name:'Tesla V100',year:2017,tflops:15.7,mem:32,price:12500,arch:'Volta',color:'#f64'},
+{name:'RTX 2080 Ti',year:2018,tflops:13,mem:11,price:999,arch:'Turing',color:'#f44'},
+{name:'A100',year:2020,tflops:19.5,mem:80,price:10000,arch:'Ampere',color:'#f46'},
+{name:'RTX 3090',year:2020,tflops:25.8,mem:24,price:1499,arch:'Ampere',color:'#f48'},
+{name:'H100',year:2022,tflops:37.5,mem:80,price:25000,arch:'Hopper',color:'#f4a'},
+{name:'RTX 4090',year:2022,tflops:41.5,mem:24,price:1599,arch:'Ada',color:'#8af'},
+{name:'B200',year:2024,tflops:250,mem:192,price:12000,arch:'Blackwell',color:'#a8f'},
+{name:'Rubin',year:2026,tflops:500,mem:288,price:20000,arch:'Rubin',color:'#f8a'}
+];
+
+const MODELS=[
+{name:'GPT-3',year:2020,params:175e9,compute:3.14e23,units:'PF-days',color:'#48f'},
+{name:'Chinchill',year:2022,params:7e10,compute:1.37e24,units:'PF-days',color:'#4f8'},
+{name:'GPT-4',year:2023,params:1.8e12,compute:3.14e24,units:'PF-days',color:'#f48'},
+{name:'Claude 3 Opus',year:2024,params:1.8e12,compute:2.5e24,units:'PF-days',color:'#8f4'},
+{name:'Gemini 1.5 Pro',year:2024,params:2.5e12,compute:4.2e24,units:'PF-days',color:'#4af'},
+{name:'GPT-5',year:2025,params:3e12,compute:6e24,units:'PF-days',color:'#f84'},
+{name:'Claude 4',year:2025,params:4e12,compute:8e24,units:'PF-days',color:'#4f4'},
+];
+
+let mode='chart';
+let currentYear=2010;
+let particles=[];
+let selectedGPU=null;
+let compareMode=0;
+
+const canvas=document.getElementById('c');
+const ctx=canvas.getContext('2d');
+let W,H;
+
+function resize(){
+W=canvas.width=window.innerWidth;
+H=canvas.height=window.innerHeight;
+}
+window.addEventListener('resize',resize);
+resize();
+
+// === Mode Switching ===
+function setMode(m){
+mode=m;
+document.querySelectorAll('#controls button').forEach(b=>b.classList.remove('on'));
+const btnId='btn-'+m;
+document.getElementById(btnId)?.classList.add('on');
+if(m==='particles'){particles=[];for(let i=0;i<80;i++)spawnParticle();}
+}
+window.setMode=setMode;
+
+document.getElementById('year').addEventListener('input',function(){
+currentYear=parseInt(this.value);
+document.getElementById('year-display').textContent=currentYear;
+showInfoForYear(currentYear);
+});
+
+function showInfoForYear(year){
+const info=document.getElementById('info');
+const title=document.getElementById('info-title');
+const body=document.getElementById('info-body');
+const gpus=GPUS.filter(g=>g.year<=year);
+const models=MODELS.filter(m=>m.year<=year);
+if(gpus.length===0)return;
+const latestGpu=gpus[gpus.length-1];
+const tflopsD=later(latestGpu.tflops/latestGpu.price,3);
+title.textContent=latestGpu.name+' ('+latestGpu.arch+')';
+body.innerHTML=`<div class="stat">TFLOPS: ${latestGpu.tflops}</div>
+<div class="stat">Memory: ${latestGpu.mem} GB</div>
+<div class="stat">Price: $${latestGpu.price.toLocaleString()}</div>
+<div class="stat">Efficiency: ${tflopsD} TFLOPS/$</div>
+<div class="stat">GPUs released by ${year}: ${gpus.length}</div>
+<div class="stat">Models trained by ${year}: ${models.length}</div>`;
+info.classList.add('show');
+}
+
+function later(v,d){return v.toFixed(d)}
+
+// === Particles ===
+function spawnParticle(){
+return{x:W*0.1+W*0.8*prng(),y:H*0.3+H*0.4*prng(),
+vx:(prng()-0.5)*0.5,vy:(prng()-0.5)*0.5,
+life:1,size:prng()*2+1,
+color:['#48f','#f48','#4f8','#fa4','#8af'][Math.floor(prng()*5)]};
+}
+
+function updateParticles(){
+for(let p of particles){
+p.x+=p.vx;p.y+=p.vy;p.life-=0.002;
+if(p.life<=0)Object.assign(p,spawnParticle());
+}
+}
+
+function drawParticles(){
+for(let p of particles){
+ctx.globalAlpha=p.life*0.5;
+ctx.fillStyle=p.color;
+ctx.beginPath();
+ctx.arc(p.x,p.y,p.size,0,Math.PI*2);
+ctx.fill();
+}
+ctx.globalAlpha=1;
+}
+
+// === Chart Mode ===
+function drawChart(){
+ctx.clearRect(0,0,W,H);
+drawGrid();
+
+const pad={t:80,r:60,b:80,l:70};
+const cw=W-pad.l-pad.r;
+const ch=H-pad.t-pad.b;
+const xMin=2010,xMax=2026;
+
+// Compute TFLOPS/$ line
+let maxEff=0;
+GPUS.forEach(g=>{let e=g.tflops/g.price;maxEff=Math.max(maxEff,e)});
+maxEff*=1.1;
+
+// Draw TFLOPS/$ axis
+const tflopsY=v=>pad.t+ch-(v/maxEff)*ch;
+const yearX=v=>pad.l+((v-xMin)/(xMax-xMin))*cw;
+
+// Gradient fill under curve
+ctx.beginPath();
+let first=true;
+GPUS.forEach(g=>{
+const x=yearX(g.year),y=tflopsY(g.tflops/g.price);
+first?ctx.moveTo(x,y):ctx.lineTo(x,y);
+first=false;
+});
+GPUS.slice().reverse().forEach(g=>{
+ctx.lineTo(yearX(g.year),pad.t+ch);
+});
+ctx.closePath();
+const grad=ctx.createLinearGradient(0,pad.t,0,pad.t+ch);
+grad.addColorStop(0,'rgba(70,136,255,0.15)');
+grad.addColorStop(1,'rgba(70,136,255,0)');
+ctx.fillStyle=grad;ctx.fill();
+
+// Line
+ctx.beginPath();
+GPUS.forEach((g,i)=>{
+const x=yearX(g.year),y=tflopsY(g.tflops/g.price);
+i===0?ctx.moveTo(x,y):ctx.lineTo(x,y);
+});
+ctx.strokeStyle='#48f';ctx.lineWidth=2;ctx.shadowColor='#48f';ctx.shadowBlur=8;ctx.stroke();
+ctx.shadowBlur=0;
+
+// Data points
+GPUS.forEach((g,i)=>{
+const x=yearX(g.year),y=tflopsY(g.tflops/g.price);
+if(g.year>currentYear)return;
+ctx.beginPath();
+ctx.arc(x,y,6,0,Math.PI*2);
+ctx.fillStyle=g.color;
+ctx.fill();
+ctx.strokeStyle='#fff';ctx.lineWidth=1;ctx.stroke();
+
+// Label
+ctx.fillStyle='#ccc';ctx.font='10px monospace';
+ctx.fillText(g.arch,x-15,y-14);
+});
+
+// Model parameter overlay (right axis)
+let maxP=0;
+MODELS.forEach(m=>maxP=Math.max(maxP,m.params));
+maxP*=1.1;
+
+const modelY=v=>pad.t+ch-(v/maxP)*ch;
+ctx.strokeStyle='#f8488';ctx.lineWidth=1.5;
+ctx.beginPath();
+MODELS.forEach((m,i)=>{
+if(m.year>currentYear)return;
+const x=yearX(m.year),y=modelY(m.params);
+i===0?ctx.moveTo(x,y):ctx.lineTo(x,y);
+});
+ctx.stroke();
+
+// Model points
+MODELS.forEach(m=>{
+if(m.year>currentYear)return;
+const x=yearX(m.year),y=modelY(m.params);
+ctx.beginPath();
+ctx.arc(x,y,4,0,Math.PI*2);
+ctx.fillStyle=m.color;ctx.fill();
+
+// Glow when compute is "sufficient" (TFLOPS/$ > ratio)
+const eff=m.compute/(m.params*1000);
+if(eff>0.001){
+ctx.beginPath();ctx.arc(x,y,12,0,Math.PI*2);
+ctx.fillStyle=m.color+'33';ctx.fill();
+}
+
+ctx.fillStyle=m.color;ctx.font='bold 9px monospace';
+ctx.fillText(m.name,x+10,y-8);
+ctx.fillStyle='#888';ctx.font='9px monospace';
+const pB=(m.params/1e12).toFixed(1);
+ctx.fillText(pB+'T params',x+10,y+4);
+});
+
+// Axes labels
+ctx.fillStyle='#667';ctx.font='11px monospace';
+ctx.textAlign='right';
+ctx.fillText('TFLOPS/$',pad.l-8,pad.t+10);
+ctx.textAlign='left';
+const rightLabel=((maxP/1e12).toFixed(1));
+ctx.fillText('B params',pad.l+cw+5,modelY(maxP)+4);
+ctx.textAlign='center';
+
+// X-axis labels
+ctx.fillStyle='#445';ctx.font='10px monospace';
+for(let y=2010;y<=2026;y+=2){
+ctx.fillText(y+'',yearX(y),H-pad.b+20);
+ctx.strokeStyle='#222';ctx.lineWidth=1;
+ctx.beginPath();ctx.moveTo(yearX(y),pad.t);
+ctx.lineTo(yearX(y),pad.t+ch);ctx.stroke();
+}
+
+// GPU generation milestones
+GPUS.forEach(g=>{
+if(g.year>currentYear)return;
+const x=yearX(g.year);
+ctx.fillStyle=g.color+'22';
+ctx.fillRect(x-15,pad.t,30,CH?ch:ch);
+ctx.fillStyle=g.color;ctx.font='bold 10px monospace';
+ctx.fillText(g.arch+' ↑',x-15+30,pad.t-5);
+});
+}
+
+// === Timeline Mode ===
+function drawTimeline(){
+ctx.clearRect(0,0,W,H);
+
+// Draw timeline as a horizontal line
+const lineY=H*0.7;
+const lineL=W*0.05,lineR=W*0.95;
+const lineW=lineR-lineL;
+
+// Timeline line
+ctx.strokeStyle='#334';ctx.lineWidth=2;
+ctx.beginPath();ctx.moveTo(lineL,lineY);ctx.lineTo(lineR,lineY);ctx.stroke();
+
+// GPU nodes
+GPUS.forEach(g=>{
+const x=lineL+((g.year-2010)/16)*lineW;
+const r=g.tflops/250*30+10;
+
+// Ring pulse
+const age=currentYear-g.year;
+if(age>=0){
+const pulse=0.5+0.5*Math.sin(performance.now()/500+g.year);
+ctx.beginPath();ctx.arc(x,lineY,r+8+pulse*4,0,Math.PI*2);
+ctx.fillStyle=g.color+(Math.floor(20+pulse*10)).toString(16);
+ctx.fill();
+}
+
+// Node
+ctx.beginPath();ctx.arc(x,lineY,r,0,Math.PI*2);
+ctx.fillStyle=g.color;ctx.fill();
+ctx.strokeStyle='#fff4';ctx.lineWidth=1;ctx.stroke();
+
+// Label
+ctx.fillStyle='#ccc';ctx.font='10px monospace';
+ctx.textAlign='center';
+ctx.fillText(g.arch,x,lineY-r-10);
+ctx.fillStyle='#888';ctx.font='9px monospace';
+ctx.fillText(g.tflops+'TF',x,lineY+r+14);
+ctx.fillText('$'+g.price.toLocaleString(),x,lineY+r+26);
+
+// Connection line up to model
+const modelsHere=MODELS.filter(m=>m.year===g.year);
+modelsHere.forEach(m=>{
+const my=lineY-r-30;
+ctx.beginPath();ctx.moveTo(x,lineY-r);
+ctx.lineTo(x,my);ctx.strokeStyle=m.color+'44';
+ctx.lineWidth=1;ctx.stroke();
+});
+});
+
+// Model orbitals
+MODELS.forEach(m=>{
+const x=lineL+((m.year-2010)/16)*lineW;
+const orbitR=80;
+const t=performance.now()/3000+m.year;
+const orbitX=x+Math.cos(t)*orbitR;
+const orbitY=lineY-60+Math.sin(t)*20;
+
+ctx.beginPath();ctx.arc(x,lineY-60,orbitR,0,Math.PI*2);
+ctx.strokeStyle=m.color+'15';ctx.lineWidth=1;ctx.stroke();
+
+ctx.beginPath();ctx.arc(orbitX,orbitY,5,0,Math.PI*2);
+ctx.fillStyle=m.color;ctx.fill();
+
+ctx.fillStyle=m.color;ctx.font='9px monospace';
+ctx.textAlign='center';
+ctx.fillText(m.name,orbitX,orbitY-10);
+const pB=(m.params/1e12).toFixed(1);
+ctx.fillStyle='#666';ctx.fillText(pB+'T',orbitX,orbitY+16);
+});
+
+// Title
+ctx.fillStyle='#fff';ctx.font='bold 14px monospace';ctx.textAlign='center';
+ctx.fillText('GPU GENERATION LINEAGE (2010–2026)',W/2,H*0.15);
+
+// Particle trail from GPU to model
+for(let i=0;i<5;i++){
+const t2=(performance.now()/2000+i*0.4)%1;
+GPUS.forEach(g=>{
+if(g.year>currentYear)return;
+const x=lineL+((g.year-2010)/16)*lineW;
+const px=x;
+const py=lineY-20-t2*40;
+ctx.beginPath();ctx.arc(px,py,2,0,Math.PI*2);
+ctx.fillStyle=g.color;ctx.globalAlpha=1-t2;
+ctx.fill();
+});
+}
+ctx.globalAlpha=1;
+}
+
+// === Compare Mode ===
+function drawCompare(){
+ctx.clearRect(0,0,W,H);
+
+// Side-by-side comparison
+const mid=W/2;
+
+// Left: TFLOPS/$ axis
+const pad={t:60,b:60,l:20,r:20};
+const cw=(W-pad.l-pad.r)/2;
+const ch=H-pad.t-pad.b;
+
+// Title
+ctx.fillStyle='#fff';ctx.font='bold 13px monospace';ctx.textAlign='center';
+ctx.fillText('GPU COMPUTE PRICE-PERFORMANCE ARMS RACE',W/2,30);
+
+// Left panel - GPU generations
+const gpux=(g,i)=>{
+const x=pad.l+cw/2+((g.year-2010)/16-0.5)*cw*0.8;
+return{x:Math.max(pad.l+10,Math.min(pad.l+cw-10,x))};
+};
+
+// Draw radar comparison for two selected GPUs
+if(GPUS.length>0){
+const g1=GPUS[Math.min(Math.floor(currentYear-2010),GPUS.length-1)]||GPUS[GPUS.length-1];
+const idx=Math.max(0,GPUS.indexOf(g1)-1);
+const g2=GPUS[idx]||GPUS[0];
+
+drawRadar(g1,g2,pad.l,CH?H/4:H/4,cw,ch);
+
+// Summary cards
+drawCard(pad.l+pad.r/2,H*0.15,g1.left?true:false);
+drawCard(pad.l+cw+pad.r/2,H*0.15,true);
+}
+
+// Bottom: Timeline comparison
+ctx.fillStyle='#888';ctx.font='10px monospace';ctx.textAlign='center';
+ctx.fillText('Drag slider to compare GPU generations across years',W/2,H-20);
+}
+
+function drawRadar(g1,g2,l,t,w,h){
+const cx=l+w/2;
+const cy=t+h/2;
+const r=Math.min(w,h)/3;
+
+const metrics=[
+{name:'TFLOPS',v1:g1.tflops,v2:g2.tflops},
+{name:'Memory(GB)',v1:g1.mem,v2:g2.mem},
+{name:'$/TFLOPS',v1:(g1.price/g1.tflops).toFixed(0),v2:(g2.price/g2.tflops).toFixed(0)},
+{name:'Year',v1:g1.year,v2:g2.year},
+];
+
+const angleStep=Math.PI*2/metrics.length;
+const startAngle=-Math.PI/2;
+
+// Grid
+for(let ring=1;ring<=4;ring++){
+const rr=r*ring/4;
+ctx.beginPath();
+for(let i=0;i<=metrics.length;i++){
+const a=startAngle+angleStep*(i%metrics.length);
+const px=cx+Math.cos(a)*rr;
+const py=cy+Math.sin(a)*rr;
+i===0?ctx.moveTo(px,py):ctx.lineTo(px,py);
+}
+ctx.strokeStyle='#334';ctx.lineWidth=1;ctx.stroke();
+}
+
+// Data for g1
+ctx.beginPath();
+metrics.forEach((m,i)=>{
+const a=startAngle+angleStep*i;
+const max=Math.max(m.v1,m.v2)*1.1;
+const dist=(m.v1/max)*r;
+const px=cx+Math.cos(a)*dist;
+const py=cy+Math.sin(a)*dist;
+i===0?ctx.moveTo(px,py):ctx.lineTo(px,py);
+});
+ctx.closePath();
+ctx.fillStyle='rgba(68,136,255,0.2)';ctx.fill();
+ctx.strokeStyle='#48f';ctx.lineWidth=2;ctx.stroke();
+
+// Data for g2
+ctx.beginPath();
+metrics.forEach((m,i)=>{
+const a=startAngle+angleStep*i;
+const max=Math.max(m.v1,m.v2)*1.1;
+const dist=(m.v2/max)*r;
+const px=cx+Math.cos(a)*dist;
+const py=cy+Math.sin(a)*dist;
+i===0?ctx.moveTo(px,py):ctx.lineTo(px,py);
+});
+ctx.closePath();
+ctx.fillStyle='rgba(255,136,68,0.2)';ctx.fill();
+ctx.strokeStyle='#f84';ctx.lineWidth=2;ctx.stroke();
+
+// Labels
+ctx.fillStyle='#ccc';ctx.font='10px monospace';ctx.textAlign='center';
+metrics.forEach((m,i)=>{
+const a=startAngle+angleStep*i;
+const lx=cx+Math.cos(a)*(r+20);
+const ly=cy+Math.sin(a)*(r+20);
+ctx.fillText(m.name,lx,ly);
+});
+
+// GPU names
+ctx.fillStyle='#48f';ctx.font='bold 11px monospace';
+ctx.textAlign='left';
+ctx.fillText(g1.arch,cx-30,cy+r+40);
+ctx.fillStyle='#f84';
+ctx.fillText(g2.arch,cx+30,cy+r+40);
+}
+
+function drawCard(x,y){
+// Simple card placeholder
+}
+
+// === Grid Helper ===
+function drawGrid(){
+ctx.strokeStyle='#1a1a2a';ctx.lineWidth=0.5;
+for(let x=0;x<W;x+=50){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke();}
+for(let y=0;y<H;y+=50){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke();}
+}
+
+// === Touch ===
+let touchStartX=0;
+canvas.addEventListener('touchstart',e=>{
+touchStartX=e.touches[0].clientX;
+});
+canvas.addEventListener('touchend',e=>{
+const dx=e.changedTouches[0].clientX-touchStartX;
+if(Math.abs(dx)>50){
+const slider=document.getElementById('year');
+let v=parseInt(slider.value)+(dx>0?1:-1);
+v=Math.max(2010,Math.min(2026,v));
+slider.value=v;
+currentYear=v;
+document.getElementById('year-display').textContent=v;
+showInfoForYear(v);
+}
+});
+
+// === Legend ===
+function updateLegend(){
+const legend=document.getElementById('legend');
+legend.innerHTML='<div style="color:#8af;margin-bottom:6px;font-weight:bold">GPU Generations</div>';
+GPUS.forEach(g=>{
+legend.innerHTML+=`<div><span class="dot" style="background:${g.color}"></span>${g.arch}</div>`;
+});
+}
+updateLegend();
+
+// === Main Loop ===
+function animate(){
+if(mode==='particles'){
+drawParticles();
+updateParticles();
+}
+switch(mode){
+case'chart':drawChart();break;
+case'timeline':drawTimeline();break;
+case'compare':drawCompare();break;
+}
+requestAnimationFrame(animate);
+}
+
+// Initialize
+currentYear=2016;
+document.getElementById('year').value=2016;
+document.getElementById('year-display').textContent=2016;
+showInfoForYear(2016);
+animate();
+</script>
+</body>
+</html>
